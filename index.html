@@ -238,8 +238,106 @@
       flex-shrink: 0;
     }
 
+    /* Address search */
+    .search-panel {
+      position: fixed;
+      top: 10px;
+      left: 70px;
+      z-index: 1100;
+      width: 360px;
+      max-width: calc(100vw - 82px);
+    }
+
+    .search-row {
+      display: flex;
+      background: var(--bg-surface);
+      border: 2px solid var(--text-primary);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+    }
+
+    .search-row input {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      border: 0;
+      padding: 0 12px;
+      font: inherit;
+      color: var(--text-primary);
+    }
+
+    .search-row button {
+      min-width: 44px;
+      min-height: 44px;
+      border: 0;
+      background: #f1f5f9;
+      font-weight: 700;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .search-row [hidden] {
+      display: none;
+    }
+
+    .search-row input:focus-visible,
+    .search-row button:focus-visible {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: -3px;
+    }
+
+    #search-suggestions {
+      list-style: none;
+      margin: 4px 0 0;
+      padding: 4px 0;
+      max-height: 50vh;
+      overflow-y: auto;
+      background: var(--bg-surface);
+      border: 2px solid var(--text-primary);
+      border-radius: 10px;
+    }
+
+    #search-suggestions li {
+      padding: 10px 12px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    #search-suggestions li:hover,
+    #search-suggestions li[aria-selected="true"] {
+      background: var(--text-primary);
+      color: #ffffff;
+    }
+
+    #search-status {
+      margin-top: 4px;
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      border: 1.5px solid var(--text-secondary);
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    #search-status:empty {
+      display: none;
+    }
+
     /* Mobile Responsive Adjustments */
     @media (max-width: 640px) {
+      .search-panel {
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-width: none;
+      }
+
+      /* keep the zoom buttons and legend clear of the search bar and its message */
+      .leaflet-top {
+        top: 120px;
+      }
+
       .temporal-panel {
         bottom: 12px;
         left: 12px;
@@ -266,6 +364,26 @@
 
   <!-- Map Canvas -->
   <div id="map" role="application" aria-label="Interactive NYC Parking Regulations Map"></div>
+
+  <!-- Address / Street Search -->
+  <div class="search-panel">
+    <form id="search-form" class="search-row" role="search" autocomplete="off">
+      <input
+        type="text"
+        id="search-input"
+        placeholder="Search an address or street"
+        aria-label="Search an NYC address or street"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="false"
+        aria-controls="search-suggestions"
+      />
+      <button type="button" id="search-clear" aria-label="Clear search" hidden>&times;</button>
+      <button type="submit">Search</button>
+    </form>
+    <ul id="search-suggestions" role="listbox" aria-label="Search suggestions" hidden></ul>
+    <div id="search-status" aria-live="polite"></div>
+  </div>
 
   <!-- Accessible Temporal Filter Widget -->
   <section class="temporal-panel" aria-label="Time of Day Parking Filter">
@@ -311,6 +429,7 @@
     // High-contrast Basemap
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 18,
+      maxNativeZoom: 16,   // this basemap has no tiles past 16; upscale instead
       attribution: 'Tiles &copy; Esri | Data &copy; NYC DOT'
     }).addTo(map);
 
@@ -438,7 +557,7 @@
           }
         }).addTo(map);
 
-        if (parkingGeoJsonLayer.getBounds().isValid()) {
+        if (!window.searchActive && parkingGeoJsonLayer.getBounds().isValid()) {
           map.fitBounds(parkingGeoJsonLayer.getBounds());
         }
       })
@@ -489,5 +608,6 @@
     };
     legend.addTo(map);
   </script>
+  <script src="search.js"></script>
 </body>
 </html>
