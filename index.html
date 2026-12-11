@@ -218,6 +218,24 @@
       font-weight: 700;
     }
 
+    .info-legend .preset-btn {
+      display: block;
+      width: 100%;
+      margin-bottom: 8px;
+    }
+
+    .info-legend select {
+      width: 100%;
+      min-height: 44px;
+      margin-bottom: 8px;
+      font: inherit;
+    }
+
+    #map-status:not(:empty) {
+      margin-bottom: 8px;
+      font-weight: 700;
+    }
+
     .legend-item {
       display: flex;
       align-items: center;
@@ -238,8 +256,106 @@
       flex-shrink: 0;
     }
 
+    /* Address search */
+    .search-panel {
+      position: fixed;
+      top: 10px;
+      left: 70px;
+      z-index: 1100;
+      width: 360px;
+      max-width: calc(100vw - 82px);
+    }
+
+    .search-row {
+      display: flex;
+      background: var(--bg-surface);
+      border: 2px solid var(--text-primary);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+    }
+
+    .search-row input {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      border: 0;
+      padding: 0 12px;
+      font: inherit;
+      color: var(--text-primary);
+    }
+
+    .search-row button {
+      min-width: 44px;
+      min-height: 44px;
+      border: 0;
+      background: #f1f5f9;
+      font-weight: 700;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .search-row [hidden] {
+      display: none;
+    }
+
+    .search-row input:focus-visible,
+    .search-row button:focus-visible {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: -3px;
+    }
+
+    #search-suggestions {
+      list-style: none;
+      margin: 4px 0 0;
+      padding: 4px 0;
+      max-height: 50vh;
+      overflow-y: auto;
+      background: var(--bg-surface);
+      border: 2px solid var(--text-primary);
+      border-radius: 10px;
+    }
+
+    #search-suggestions li {
+      padding: 10px 12px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    #search-suggestions li:hover,
+    #search-suggestions li[aria-selected="true"] {
+      background: var(--text-primary);
+      color: #ffffff;
+    }
+
+    #search-status {
+      margin-top: 4px;
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      border: 1.5px solid var(--text-secondary);
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    #search-status:empty {
+      display: none;
+    }
+
     /* Mobile Responsive Adjustments */
     @media (max-width: 640px) {
+      .search-panel {
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-width: none;
+      }
+
+      /* keep the zoom buttons and legend clear of the search bar and its message */
+      .leaflet-top {
+        top: 120px;
+      }
+
       .temporal-panel {
         bottom: 12px;
         left: 12px;
@@ -266,6 +382,26 @@
 
   <!-- Map Canvas -->
   <div id="map" role="application" aria-label="Interactive NYC Parking Regulations Map"></div>
+
+  <!-- Address / Street Search -->
+  <div class="search-panel">
+    <form id="search-form" class="search-row" role="search" autocomplete="off">
+      <input
+        type="text"
+        id="search-input"
+        placeholder="Search an address or street"
+        aria-label="Search an NYC address or street"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="false"
+        aria-controls="search-suggestions"
+      />
+      <button type="button" id="search-clear" aria-label="Clear search" hidden>&times;</button>
+      <button type="submit">Search</button>
+    </form>
+    <ul id="search-suggestions" role="listbox" aria-label="Search suggestions" hidden></ul>
+    <div id="search-status" aria-live="polite"></div>
+  </div>
 
   <!-- Accessible Temporal Filter Widget -->
   <section class="temporal-panel" aria-label="Time of Day Parking Filter">
@@ -305,12 +441,14 @@
   <script>
     // start map centered on NYC
     const map = L.map('map', {
-      zoomControl: true
-    }).setView([40.7128, -74.0060], 13);
+      zoomControl: true,
+      preferCanvas: true   // thousands of curb lines are too slow as SVG
+    }).setView([40.754, -73.984], 16);
 
     // High-contrast Basemap
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 18,
+      maxNativeZoom: 16,   // this basemap has no tiles past 16; upscale instead
       attribution: 'Tiles &copy; Esri | Data &copy; NYC DOT'
     }).addTo(map);
 
@@ -386,63 +524,180 @@
       return { status: 'open', label: 'Open / Permitted', color: '#047857' };
     }
 
+    // Thinner lines when zoomed out keep neighbouring curbs apart
+    function curbWeight() {
+      const zoom = map.getZoom();
+      return zoom >= 17 ? 6 : zoom >= 16 ? 4 : 2.5;
+    }
+
     function styleCurbLine(feature) {
-      const desc = feature.properties ? feature.properties.order_desc : '';
+      const desc = feature.properties ? feature.properties.regulations : '';
       const evaluation = evaluateCurbStatus(desc, selectedHour);
 
       return {
         color: evaluation.color,
-        weight: 6,
+        weight: curbWeight(),
         opacity: 0.92,
         lineCap: 'round'
       };
     }
 
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
     // accessible popup content for the active hour
     function buildPopupContent(feature) {
       const props = feature.properties || {};
-      const desc = props.order_desc || 'No regulation details available.';
-      const segId = props.segment_id || 'N/A';
+      const desc = props.regulations || 'No regulation details available.';
       const evaluation = evaluateCurbStatus(desc, selectedHour);
 
       return `
         <div>
+          <strong>${escapeHtml(props.on_street)}</strong><br/>
+          <small>${escapeHtml(props.from_street)} to ${escapeHtml(props.to_street)}
+          (${escapeHtml(props.side_of_street)} side)</small><br/>
           <span class="status-badge" style="background: ${evaluation.color};">
             ${evaluation.label}
           </span>
-          <div><strong>Sign Rule:</strong> ${desc}</div>
+          <div><strong>Sign Rule:</strong> ${escapeHtml(desc)}</div>
           <div style="margin-top: 6px; font-size: 13px; color: #334155;">
-            <strong>Segment ID:</strong> ${segId}
+            <strong>Segment ID:</strong> ${escapeHtml(props.SegmentID || 'N/A')}
           </div>
         </div>
       `;
     }
 
-    // 4. Load GeoJSON Layer
-    fetch('continuous_parking_zones.geojson')
-      .then(response => {
-        if (!response.ok) throw new Error('Failed to load GeoJSON');
-        return response.json();
-      })
-      .then(geojsonData => {
-        parkingGeoJsonLayer = L.geoJSON(geojsonData, {
-          style: styleCurbLine,
-          onEachFeature: function (feature, layer) {
-            layer.bindPopup(() => buildPopupContent(feature));
-            layer.on('mouseover', function () {
-              this.setStyle({ weight: 9, opacity: 1 });
-            });
-            layer.on('mouseout', function () {
-              parkingGeoJsonLayer.resetStyle(this);
-            });
-          }
-        }).addTo(map);
+    // 4. Curb data: drawn only when zoomed in, loading just the boroughs in view
+    const BOROUGHS = {
+      manhattan: { name: 'Manhattan', center: [40.754, -73.984] },
+      bronx: { name: 'Bronx', center: [40.837, -73.886] },
+      brooklyn: { name: 'Brooklyn', center: [40.678, -73.950] },
+      queens: { name: 'Queens', center: [40.742, -73.850] },
+      staten_island: { name: 'Staten Island', center: [40.630, -74.100] }
+    };
+    const MIN_CURB_ZOOM = 15;
+    const zoneCache = {};
+    let drawnBounds = null;
+    let drawnZoom = null;
+    let drawRequest = 0;
+    let userHasMoved = false;   // a late location fix must not pull the map away from the user
+    let locationMarker = null;
 
-        if (parkingGeoJsonLayer.getBounds().isValid()) {
-          map.fitBounds(parkingGeoJsonLayer.getBounds());
+    function loadZones(borough) {
+      if (!zoneCache[borough]) {
+        zoneCache[borough] = fetch(`zones/zones_${borough}.geojson`)
+          .then(response => {
+            if (!response.ok) throw new Error('Could not load zones for ' + borough);
+            return response.json();
+          })
+          .then(data => {
+            data.features.forEach(f => { f.bounds = L.latLngBounds(L.GeoJSON.coordsToLatLngs(f.geometry.coordinates)); });
+            return data.features;
+          })
+          .catch(error => {
+            delete zoneCache[borough];
+            throw error;
+          });
+      }
+      return zoneCache[borough];
+    }
+
+    // Which boroughs have curb data in each 0.01 degree cell (see build_street_index.py)
+    const boroughGrid = fetch('zones/borough_grid.json').then(response => {
+      if (!response.ok) throw new Error('Could not load zones/borough_grid.json');
+      return response.json();
+    });
+
+    function boroughsIn(grid, bounds) {
+      const found = new Set();
+      for (let x = Math.floor(bounds.getWest() * 100); x <= Math.floor(bounds.getEast() * 100); x++) {
+        for (let y = Math.floor(bounds.getSouth() * 100); y <= Math.floor(bounds.getNorth() * 100); y++) {
+          (grid[`${x}_${y}`] || []).forEach(borough => found.add(borough));
         }
-      })
-      .catch(error => console.error('Error loading GeoJSON data:', error));
+      }
+      return [...found];
+    }
+
+    function setMapStatus(message) {
+      document.getElementById('map-status').textContent = message;
+    }
+
+    async function drawCurbs() {
+      const zoom = map.getZoom();
+      // Small pans (including a popup scrolling into view) stay inside what is already drawn
+      if (zoom === drawnZoom && drawnBounds && drawnBounds.contains(map.getBounds())) return;
+
+      const request = ++drawRequest;
+      if (parkingGeoJsonLayer) parkingGeoJsonLayer.remove();
+      parkingGeoJsonLayer = null;
+      drawnBounds = null;
+
+      if (zoom < MIN_CURB_ZOOM) {
+        setMapStatus('Zoom in to see parking');
+        return;
+      }
+
+      const bounds = map.getBounds().pad(0.2);
+      setMapStatus('Loading parking…');
+      let zones;
+      try {
+        const boroughs = boroughsIn(await boroughGrid, bounds);
+        zones = await Promise.all(boroughs.map(loadZones));
+      } catch (error) {
+        console.error('Error loading GeoJSON data:', error);
+        if (request === drawRequest) setMapStatus('Could not load parking data');
+        return;
+      }
+      if (request !== drawRequest) return;   // the map moved on while loading
+
+      drawnZoom = zoom;
+      drawnBounds = bounds;
+      parkingGeoJsonLayer = L.geoJSON(zones.flat().filter(f => bounds.intersects(f.bounds)), {
+        style: styleCurbLine,
+        onEachFeature: function (feature, layer) {
+          layer.bindPopup(() => buildPopupContent(feature));
+          layer.on('mouseover', function () {
+            this.setStyle({ weight: curbWeight() + 3, opacity: 1 });
+          });
+          layer.on('mouseout', function () {
+            this.setStyle(styleCurbLine(feature));
+          });
+        }
+      }).addTo(map);
+      setMapStatus('');
+    }
+
+    // The position stays in the browser; it only moves the map
+    function showMyLocation(requestedByUser) {
+      if (!navigator.geolocation) {
+        if (requestedByUser) setMapStatus('Location is not available in this browser');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(async position => {
+        if (!requestedByUser && userHasMoved) return;
+        const here = L.latLng(position.coords.latitude, position.coords.longitude);
+        if (!boroughsIn(await boroughGrid, here.toBounds(2000)).length) {
+          setMapStatus('You are outside the mapped area');
+          return;
+        }
+        if (locationMarker) locationMarker.remove();
+        map.createPane('location').style.zIndex = 460;
+        locationMarker = L.circleMarker(here, {
+          renderer: L.svg({ pane: 'location' }), pane: 'location',
+          radius: 9, color: '#ffffff', weight: 3, fillColor: '#7c3aed', fillOpacity: 1
+        }).bindTooltip('You are here').addTo(map);
+        map.setView(here, 17);
+      }, () => {
+        if (requestedByUser) setMapStatus('Could not get your location');
+      }, { enableHighAccuracy: true, timeout: 10000 });
+    }
+
+    map.on('moveend', drawCurbs);
+    ['mousedown', 'wheel', 'touchstart', 'keydown'].forEach(type =>
+      document.addEventListener(type, () => { userHasMoved = true; }, { passive: true }));
 
     const slider = document.getElementById('time-slider');
     const timeDisplay = document.getElementById('time-display');
@@ -473,7 +728,14 @@
       const div = L.DomUtil.create('div', 'info-legend');
       div.setAttribute('role', 'region');
       div.setAttribute('aria-label', 'Map Color Legend');
+      const options = '<option value="">Choose…</option>' + Object.entries(BOROUGHS)
+        .map(([key, borough]) => `<option value="${key}">${borough.name}</option>`).join('');
+      L.DomEvent.disableClickPropagation(div);
       div.innerHTML = `
+        <button type="button" id="locate" class="preset-btn">My location</button>
+        <h4><label for="borough">Go to borough</label></h4>
+        <select id="borough">${options}</select>
+        <div id="map-status" aria-live="polite"></div>
         <h4>Curb Status</h4>
         <div class="legend-item">
           <span class="legend-key" style="background: #047857;"></span> Open / Permitted
@@ -488,6 +750,14 @@
       return div;
     };
     legend.addTo(map);
+
+    document.getElementById('borough').addEventListener('change', event => {
+      if (event.target.value) map.setView(BOROUGHS[event.target.value].center, 16);
+    });
+    document.getElementById('locate').addEventListener('click', () => showMyLocation(true));
+    drawCurbs();
+    showMyLocation(false);
   </script>
+  <script src="search.js"></script>
 </body>
 </html>
