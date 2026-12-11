@@ -1,4 +1,8 @@
+.venv/
 venv/
 __pycache__/
 *.csv
 *.xlsx
+*.code-workspace
+*.gdb/
+*.gdb

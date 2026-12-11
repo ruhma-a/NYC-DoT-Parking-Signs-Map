@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>NYC DoT Curbside Parking Regulations Map</title>
+
+  <!-- Leaflet -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+
+  <style>
+    :root {
+      /* WCAG AA/AAA High-Contrast Palette */
+      --color-open: #047857;        
+      --color-metered: #b45309;     /* High-Contrast Amber */
+      --color-restricted: #b91c1c;  
+      --color-unknown: #334155;     
+      --bg-surface: #ffffff;
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --border-color: #cbd5e1;
+      --focus-ring: #2563eb;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body, html {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--text-primary);
+      font-size: 16px;
+    }
+
+    #map {
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Accessiblility for Leaflet Controls */
+    .leaflet-control-zoom a {
+      width: 44px !important;
+      height: 44px !important;
+      line-height: 44px !important;
+      font-size: 20px !important;
+      font-weight: bold;
+      color: var(--text-primary) !important;
+    }
+
+    /* High-Contrast Popups */
+    .leaflet-popup-content-wrapper {
+      border-radius: 10px;
+      padding: 4px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .leaflet-popup-content {
+      font-size: 15px;
+      line-height: 1.5;
+      margin: 12px 14px;
+      min-width: 220px;
+    }
+
+    .leaflet-popup-close-button {
+      width: 36px !important;
+      height: 36px !important;
+      font-size: 22px !important;
+      padding: 6px !important;
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 6px;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.03em;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+    }
+
+    /* Temporal Control Panel*/
+    .temporal-panel {
+      position: fixed;
+      bottom: 20px;
+      left: 16px;
+      z-index: 1000;
+      background: var(--bg-surface);
+      border: 2px solid var(--text-primary);
+      border-radius: 12px;
+      padding: 14px 16px;
+      width: 340px;
+      max-width: calc(100vw - 32px);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+    }
+
+    .temporal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 8px;
+    }
+
+    .temporal-header label {
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    .time-readout {
+      background: var(--text-primary);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 15px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      min-width: 82px;
+      text-align: center;
+    }
+
+    /* Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 10px;
+      background: var(--border-color);
+      border-radius: 5px;
+      outline: none;
+      margin: 10px 0;
+      cursor: pointer;
+    }
+
+    input[type="range"]:focus-visible {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: 4px;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--text-primary);
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+      cursor: pointer;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--text-primary);
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+      cursor: pointer;
+    }
+
+    .slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+    }
+
+    .quick-presets {
+      display: flex;
+      gap: 8px;
+    }
+
+    .preset-btn {
+      flex: 1;
+      min-height: 44px;
+      background: #f1f5f9;
+      border: 1.5px solid var(--text-secondary);
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .preset-btn:hover, .preset-btn.active {
+      background: var(--text-primary);
+      color: #ffffff;
+    }
+
+    .preset-btn:focus-visible {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* High-Contrast Legend */
+    .info-legend {
+      background: var(--bg-surface);
+      padding: 12px 14px;
+      line-height: 1.5;
+      border: 2px solid var(--text-primary);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+      font-size: 14px;
+    }
+
+    .info-legend h4 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+
+    .legend-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .legend-key {
+      display: inline-block;
+      width: 18px;
+      height: 8px;
+      margin-right: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    /* Mobile Responsive Adjustments */
+    @media (max-width: 640px) {
+      .temporal-panel {
+        bottom: 12px;
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-width: none;
+        padding: 12px;
+      }
+
+      .info-legend {
+        font-size: 12px;
+        padding: 8px 10px;
+        max-width: 185px;
+      }
+
+      .info-legend h4 {
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Map Canvas -->
+  <div id="map" role="application" aria-label="Interactive NYC Parking Regulations Map"></div>
+
+  <!-- Accessible Temporal Filter Widget -->
+  <section class="temporal-panel" aria-label="Time of Day Parking Filter">
+    <div class="temporal-header">
+      <label for="time-slider">Check Parking At:</label>
+      <span id="time-display" class="time-readout" aria-live="polite">8:00 AM</span>
+    </div>
+
+    <input
+      type="range"
+      id="time-slider"
+      min="8"
+      max="20"
+      step="1"
+      value="8"
+      aria-label="Select hour between 8 AM and 8 PM"
+    />
+
+    <div class="slider-ticks" aria-hidden="true">
+      <span>8 AM</span>
+      <span>12 PM</span>
+      <span>4 PM</span>
+      <span>8 PM</span>
+    </div>
+
+    <div class="quick-presets" role="group" aria-label="Quick time presets">
+      <button type="button" class="preset-btn active" data-hour="8">8 AM</button>
+      <button type="button" class="preset-btn" data-hour="13">1 PM</button>
+      <button type="button" class="preset-btn" data-hour="18">6 PM</button>
+      <button type="button" class="preset-btn" data-hour="20">8 PM</button>
+    </div>
+  </section>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    // start map centered on NYC
+    const map = L.map('map', {
+      zoomControl: true
+    }).setView([40.7128, -74.0060], 13);
+
+    // High-contrast Basemap
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 18,
+      attribution: 'Tiles &copy; Esri | Data &copy; NYC DOT'
+    }).addTo(map);
+
+    let selectedHour = 8; // Default: 8 AM (range: 8 to 20)
+    let parkingGeoJsonLayer = null;
+
+    function formatHour(hour24) {
+      if (hour24 === 12) return '12:00 PM';
+      if (hour24 > 12) return `${hour24 - 12}:00 PM`;
+      return `${hour24}:00 AM`;
+    }
+
+    // convert time token to 24h float
+    function parseTimeToFloat(hourStr, minStr, meridiem) {
+      let h = parseInt(hourStr, 10);
+      const m = minStr ? parseInt(minStr, 10) / 60 : 0;
+      const mer = meridiem.toUpperCase();
+
+      if (mer === 'PM' && h !== 12) h += 12;
+      if (mer === 'AM' && h === 12) h = 0;
+      return h + m;
+    }
+
+    // Temporal Logi. Evaluate legality at selectedHour
+    function evaluateCurbStatus(orderDesc, hour24) {
+      const reg = (orderDesc || '').toUpperCase();
+
+      if (!reg || reg === 'UNSPECIFIED') {
+        return { status: 'unknown', label: 'Unclassified Rule', color: '#334155' };
+      }
+
+      // Check for permanent restrictions
+      if (reg.includes('ANYTIME') || reg.includes('BUS STOP') || reg.includes('FIRE ZONE') || reg.includes('HYDRANT')) {
+        return { status: 'restricted', label: 'No Parking / Standing', color: '#b91c1c' };
+      }
+
+      // Extract time windows
+      const timeRangeRegex = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\s*(?:-|TO|THRU|–)\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/gi;
+      const matches = [...reg.matchAll(timeRangeRegex)];
+
+      let isWithinRestrictedWindow = false;
+
+      if (matches.length > 0) {
+        for (const match of matches) {
+          const start = parseTimeToFloat(match[1], match[2], match[3]);
+          const end = parseTimeToFloat(match[4], match[5], match[6]);
+
+          if (start <= end) {
+            if (hour24 >= start && hour24 < end) isWithinRestrictedWindow = true;
+          } else {
+            // Overnight window
+            if (hour24 >= start || hour24 < end) isWithinRestrictedWindow = true;
+          }
+        }
+
+        if (!isWithinRestrictedWindow) {
+          return {
+            status: 'open',
+            label: `Open Parking at ${formatHour(hour24)}`,
+            color: '#047857'
+          };
+        }
+      }
+
+      if (reg.includes('NO PARKING') || reg.includes('NO STANDING') || reg.includes('NO STOPPING') || reg.includes('CLEANING') || reg.includes('BROOM')) {
+        return { status: 'restricted', label: 'No Parking / Standing', color: '#b91c1c' };
+      }
+
+      if (reg.includes('METER') || reg.includes('HR') || reg.includes('LIMIT') || reg.includes('LOADING') || reg.includes('COMMERCIAL')) {
+        return { status: 'metered', label: 'Metered / Time Limit', color: '#b45309' };
+      }
+
+      return { status: 'open', label: 'Open / Permitted', color: '#047857' };
+    }
+
+    function styleCurbLine(feature) {
+      const desc = feature.properties ? feature.properties.order_desc : '';
+      const evaluation = evaluateCurbStatus(desc, selectedHour);
+
+      return {
+        color: evaluation.color,
+        weight: 6,
+        opacity: 0.92,
+        lineCap: 'round'
+      };
+    }
+
+    // accessible popup content for the active hour
+    function buildPopupContent(feature) {
+      const props = feature.properties || {};
+      const desc = props.order_desc || 'No regulation details available.';
+      const segId = props.segment_id || 'N/A';
+      const evaluation = evaluateCurbStatus(desc, selectedHour);
+
+      return `
+        <div>
+          <span class="status-badge" style="background: ${evaluation.color};">
+            ${evaluation.label}
+          </span>
+          <div><strong>Sign Rule:</strong> ${desc}</div>
+          <div style="margin-top: 6px; font-size: 13px; color: #334155;">
+            <strong>Segment ID:</strong> ${segId}
+          </div>
+        </div>
+      `;
+    }
+
+    // 4. Load GeoJSON Layer
+    fetch('continuous_parking_zones.geojson')
+      .then(response => {
+        if (!response.ok) throw new Error('Failed to load GeoJSON');
+        return response.json();
+      })
+      .then(geojsonData => {
+        parkingGeoJsonLayer = L.geoJSON(geojsonData, {
+          style: styleCurbLine,
+          onEachFeature: function (feature, layer) {
+            layer.bindPopup(() => buildPopupContent(feature));
+            layer.on('mouseover', function () {
+              this.setStyle({ weight: 9, opacity: 1 });
+            });
+            layer.on('mouseout', function () {
+              parkingGeoJsonLayer.resetStyle(this);
+            });
+          }
+        }).addTo(map);
+
+        if (parkingGeoJsonLayer.getBounds().isValid()) {
+          map.fitBounds(parkingGeoJsonLayer.getBounds());
+        }
+      })
+      .catch(error => console.error('Error loading GeoJSON data:', error));
+
+    const slider = document.getElementById('time-slider');
+    const timeDisplay = document.getElementById('time-display');
+    const presetButtons = document.querySelectorAll('.preset-btn');
+
+    function updateSelectedHour(newHour) {
+      selectedHour = parseInt(newHour, 10);
+      slider.value = selectedHour;
+      timeDisplay.textContent = formatHour(selectedHour);
+
+      presetButtons.forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.dataset.hour, 10) === selectedHour);
+      });
+
+      if (parkingGeoJsonLayer) {
+        parkingGeoJsonLayer.setStyle(styleCurbLine);
+      }
+    }
+
+    slider.addEventListener('input', (e) => updateSelectedHour(e.target.value));
+
+    presetButtons.forEach(btn => {
+      btn.addEventListener('click', () => updateSelectedHour(btn.dataset.hour));
+    });
+
+    const legend = L.control({ position: 'topright' });
+    legend.onAdd = function () {
+      const div = L.DomUtil.create('div', 'info-legend');
+      div.setAttribute('role', 'region');
+      div.setAttribute('aria-label', 'Map Color Legend');
+      div.innerHTML = `
+        <h4>Curb Status</h4>
+        <div class="legend-item">
+          <span class="legend-key" style="background: #047857;"></span> Open / Permitted
+        </div>
+        <div class="legend-item">
+          <span class="legend-key" style="background: #b45309;"></span> Metered / Time Limit
+        </div>
+        <div class="legend-item">
+          <span class="legend-key" style="background: #b91c1c;"></span> No Parking / Standing
+        </div>
+      `;
+      return div;
+    };
+    legend.addTo(map);
+  </script>
+</body>
+</html>
