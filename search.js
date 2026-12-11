@@ -1,16 +1,9 @@
 // Address / street search.
 // An address is geocoded with NYC Planning Labs GeoSearch and its block is highlighted;
 // a bare street name is looked up in zones/street_index.json and the whole street is highlighted.
-// Uses map, selectedHour, styleCurbLine and buildPopupContent from index.html.
+// Uses the map, curb styling, popup and borough loading defined in index.html.
 (function () {
   const GEOSEARCH_URL = 'https://geosearch.planninglabs.nyc/v2/autocomplete';
-  const BOROUGHS = {
-    manhattan: 'Manhattan',
-    bronx: 'Bronx',
-    brooklyn: 'Brooklyn',
-    queens: 'Queens',
-    staten_island: 'Staten Island'
-  };
   const MAX_BLOCK_DISTANCE_M = 120;   // address to its own street's curb
   const MAX_ALIAS_DISTANCE_M = 60;    // when the geocoder's street name is not in our data
   const MAX_BLOCK_SPREAD_M = 300;
@@ -29,7 +22,6 @@
   const resultLayer = L.layerGroup().addTo(map);
   let curbLayer = null;
 
-  const zoneCache = {};
   let streetIndex = [];
   let suggestions = [];
   let activeIndex = -1;
@@ -71,7 +63,7 @@
 
   function boroughFromText(text) {
     const lower = text.toLowerCase();
-    return Object.keys(BOROUGHS).find(key => lower.includes(BOROUGHS[key].toLowerCase()));
+    return Object.keys(BOROUGHS).find(key => lower.includes(BOROUGHS[key].name.toLowerCase()));
   }
 
   // --- suggestions ---
@@ -80,8 +72,10 @@
   function addressRank(text, props) {
     const typed = normalizeStreet(text.split(',')[0].replace(/^\s*\d+(-\d+)?[A-Za-z]?\s+/, ''));
     const found = normalizeStreet(props.street);
-    if (found === typed) return String(props.label).includes("'") ? 1 : 0;   // BROADWAY before B'WAY
-    return found.startsWith(typed) ? 2 : 3;
+    const number = text.trim().split(/\s+/)[0].toUpperCase();
+    const otherNumber = String(props.housenumber).toUpperCase() === number ? 0 : 0.5;   // 1000 before 1000T
+    if (found === typed) return otherNumber + (String(props.label).includes("'") ? 0.25 : 0);   // BROADWAY before B'WAY
+    return otherNumber + (found.startsWith(typed) ? 2 : 3);
   }
 
   function matchStreets(text) {
@@ -124,7 +118,7 @@
 
     return features.map(feature => {
       const props = feature.properties;
-      const borough = Object.keys(BOROUGHS).find(key => BOROUGHS[key] === props.borough);
+      const borough = Object.keys(BOROUGHS).find(key => BOROUGHS[key].name === props.borough);
       const [lng, lat] = feature.geometry.coordinates;
       return {
         type: 'address',
@@ -152,7 +146,7 @@
 
   function suggestionText(item) {
     return item.type === 'street'
-      ? `${item.name} (whole street), ${BOROUGHS[item.borough]}`
+      ? `${item.name} (whole street), ${BOROUGHS[item.borough].name}`
       : item.label;
   }
 
@@ -195,22 +189,6 @@
   }
 
   // --- zone data ---
-
-  function loadZones(borough) {
-    if (!zoneCache[borough]) {
-      zoneCache[borough] = fetch(`zones/zones_${borough}.geojson`)
-        .then(response => {
-          if (!response.ok) throw new Error('Could not load zones for ' + borough);
-          return response.json();
-        })
-        .then(data => data.features)
-        .catch(error => {
-          delete zoneCache[borough];
-          throw error;
-        });
-    }
-    return zoneCache[borough];
-  }
 
   // Metres from a point to a [lng, lat] polyline; flat-earth is fine at block scale
   function distanceToLine(latlng, coordinates) {
@@ -267,46 +245,19 @@
 
   // --- drawing ---
 
-  function escapeText(text) {
-    const div = document.createElement('div');
-    div.textContent = text == null ? '' : String(text);
-    return div.innerHTML;
-  }
-
   const tidy = text => String(text || '').split(/\s+/).join(' ');
 
-  // Map the borough-file fields onto the names index.html styles and describes
-  function toCurbFeature(feature) {
-    const p = feature.properties;
-    return {
-      type: 'Feature',
-      geometry: feature.geometry,
-      properties: { ...p, order_desc: p.regulations, segment_id: p.SegmentID }
-    };
-  }
-
-  function popupFor(feature) {
-    const p = feature.properties;
-    const content = buildPopupContent({
-      properties: { order_desc: escapeText(p.order_desc), segment_id: escapeText(p.segment_id) }
-    });
-    return `<strong>${escapeText(tidy(p.on_street))}</strong><br/>
-      <small>${escapeText(tidy(p.from_street))} to ${escapeText(tidy(p.to_street))}
-      (${escapeText(p.side_of_street)} side)</small><br/>${content}`;
-  }
-
   function draw(features) {
-    const collection = features.map(toCurbFeature);
-    L.geoJSON(collection, {
+    L.geoJSON(features, {
       pane: 'search',
       interactive: false,
       style: { renderer, color: '#2563eb', weight: 18, opacity: 0.45, lineCap: 'round' }
     }).addTo(resultLayer);
 
-    curbLayer = L.geoJSON(collection, {
+    curbLayer = L.geoJSON(features, {
       pane: 'search',
       style: feature => ({ ...styleCurbLine(feature), renderer }),
-      onEachFeature: (feature, layer) => layer.bindPopup(() => popupFor(feature))
+      onEachFeature: (feature, layer) => layer.bindPopup(() => buildPopupContent(feature))
     }).addTo(resultLayer);
     return curbLayer.getBounds();
   }
@@ -314,7 +265,7 @@
   function drawMarker(address) {
     L.circleMarker(address.latlng, {
       pane: 'search', renderer, radius: 9, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
-    }).bindTooltip(escapeText(address.label), { permanent: true, direction: 'top', offset: [0, -8] })
+    }).bindTooltip(escapeHtml(address.label), { permanent: true, direction: 'top', offset: [0, -8] })
       .addTo(resultLayer);
   }
 
@@ -332,10 +283,9 @@
     clearButton.hidden = false;
     input.value = suggestionText(item);
     input.blur();
-    window.searchActive = true;   // stops the base layer from re-fitting over the result
 
     const request = searchRequest;
-    status.textContent = `Loading ${BOROUGHS[item.borough]} curb data…`;
+    status.textContent = `Loading ${BOROUGHS[item.borough].name} curb data…`;
     if (item.type === 'address') {
       drawMarker(item);
       map.setView(item.latlng, 17);
@@ -354,7 +304,7 @@
     if (item.type === 'street') {
       const matches = features.filter(f => tidy(f.properties.on_street) === item.name);
       map.fitBounds(draw(matches), { padding: [60, 60], maxZoom: 17 });
-      status.textContent = `Highlighted ${item.name}, ${BOROUGHS[item.borough]}. Click a curb for its rules.`;
+      status.textContent = `Highlighted ${item.name}, ${BOROUGHS[item.borough].name}. Click a curb for its rules.`;
       return;
     }
 
